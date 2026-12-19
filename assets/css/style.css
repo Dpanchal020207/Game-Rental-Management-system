@@ -1,0 +1,80 @@
+:root {
+    /* Light Theme Variables - Glassmorphism */
+    --bg-color: transparent;
+    --text-color: #111;
+    --card-bg: rgba(255, 255, 255, 0.45);
+    --container-bg: rgba(255, 255, 255, 0.35);
+    --header-bg: rgba(255, 255, 255, 0.25);
+    --header-text: #000;
+    --border-color: rgba(0, 0, 0, 0.15);
+    --input-bg: rgba(255, 255, 255, 0.6);
+    --btn-primary: linear-gradient(135deg, #007bff, #00d2ff);
+    --table-header-bg: rgba(255, 255, 255, 0.6);
+    --table-hover: rgba(255, 255, 255, 0.8);
+    --overlay-color: rgba(255, 255, 255, 0.2);
+}
+
+[data-theme="dark"] {
+    /* Dark Theme Variables - Glassmorphism */
+    --bg-color: transparent;
+    --text-color: #ffffff;
+    --card-bg: rgba(20, 20, 20, 0.55);
+    --container-bg: rgba(15, 15, 15, 0.45);
+    --header-bg: rgba(10, 10, 10, 0.6);
+    --header-text: #00d2ff;
+    --border-color: rgba(255, 255, 255, 0.15);
+    --input-bg: rgba(30, 30, 30, 0.7);
+    --btn-primary: linear-gradient(135deg, #0250a3, #008eb3);
+    --table-header-bg: rgba(40, 40, 40, 0.7);
+    --table-hover: rgba(60, 60, 60, 0.85);
+    --overlay-color: rgba(0, 0, 0, 0.5);
+}
+
+body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; margin: 0; padding: 0; background: var(--bg-color); color: var(--text-color); transition: background-color 0.3s ease, color 0.3s ease; }
+/* Adding an optional dark overlay over the video */
+body::before { content: ""; position: fixed; top: 0; left: 0; width: 100%; height: 100%; z-index: -1; background: var(--overlay-color); transition: background 0.3s ease; }
+
+/* Live Video Background */
+.video-bg {
+    position: fixed;
+    top: 50%;
+    left: 50%;
+    min-width: 100%;
+    min-height: 100%;
+    width: auto;
+    height: auto;
+    z-index: -2;
+    transform: translateX(-50%) translateY(-50%);
+    object-fit: cover;
+}
+
+header { background: var(--header-bg); backdrop-filter: blur(15px); -webkit-backdrop-filter: blur(15px); color: var(--header-text); padding: 15px 30px; display: flex; justify-content: space-between; align-items: center; box-shadow: 0 4px 12px rgba(0,0,0,0.3); position: sticky; top: 0; z-index: 1000; transition: background 0.3s ease, color 0.3s ease; border-bottom: 1px solid var(--border-color); }
+header a { color: var(--header-text); text-decoration: none; margin: 0 15px; font-weight: bold; transition: color 0.3s ease; text-shadow: 0 2px 4px rgba(0,0,0,0.2); }
+header a:hover { color: #00d2ff; text-shadow: 0 0 8px rgba(0, 210, 255, 0.6); }
+
+.container { max-width: 1200px; margin: 40px auto; padding: 30px; background: var(--container-bg); box-shadow: 0 10px 30px rgba(0,0,0,0.3); border-radius: 12px; backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); border: 1px solid var(--border-color); transition: background 0.3s ease, border-color 0.3s ease; }
+.card { border: 1px solid var(--border-color); padding: 20px; margin: 15px; text-align: center; border-radius: 12px; width: calc(25% - 50px); display: inline-block; vertical-align: top; background: var(--card-bg); box-shadow: 0 5px 15px rgba(0,0,0,0.15); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); transition: transform 0.3s ease, box-shadow 0.3s ease, background 0.3s ease; }
+.card:hover { transform: translateY(-5px); box-shadow: 0 12px 25px rgba(0,0,0,0.3); }
+.card img { max-width: 100%; height: auto; border-radius: 8px; margin-bottom: 10px; }
+.card h3 { margin: 10px 0; color: var(--text-color); font-size: 1.2rem; }
+
+.btn { background: var(--btn-primary); color: white; padding: 12px 20px; text-decoration: none; border-radius: 6px; border: none; cursor: pointer; font-weight: bold; transition: opacity 0.3s ease, transform 0.2s ease; display: inline-block; }
+.btn:hover { opacity: 0.9; transform: scale(1.02); }
+.btn-danger { background: linear-gradient(135deg, #e74c3c, #ff7675); }
+
+input, select, textarea { width: 100%; padding: 12px; margin: 8px 0 20px; box-sizing: border-box; border: 1px solid var(--border-color); background: var(--input-bg); color: var(--text-color); border-radius: 6px; font-size: 1rem; font-weight: 500; backdrop-filter: blur(5px); transition: border-color 0.3s ease, box-shadow 0.3s ease, background 0.3s ease; }
+input:focus, select:focus, textarea:focus { border-color: #00d2ff; box-shadow: 0 0 10px rgba(0, 210, 255, 0.4); outline: none; background: var(--card-bg); }
+
+table { width: 100%; border-collapse: separate; border-spacing: 0; margin-top: 25px; border-radius: 8px; overflow: hidden; box-shadow: 0 8px 25px rgba(0,0,0,0.2); background: var(--card-bg); backdrop-filter: blur(10px); border: 1px solid var(--border-color); }
+table, th, td { border: none; }
+th, td { padding: 15px; text-align: left; border-bottom: 1px solid var(--border-color); color: var(--text-color); font-weight: 500; }
+th { background-color: var(--table-header-bg); font-weight: 600; text-transform: uppercase; font-size: 0.9rem; }
+tr:last-child td { border-bottom: none; }
+tr:hover td { background-color: var(--table-hover); }
+
+.forgot-password { display: block; text-align: right; margin-top: -10px; margin-bottom: 20px; font-size: 0.9rem; color: #00d2ff; text-decoration: none; }
+.forgot-password:hover { text-decoration: underline; }
+
+/* Theme Toggle Button Style */
+.theme-switch { cursor: pointer; background: transparent; border: 1px solid var(--border-color); color: var(--header-text); padding: 5px 10px; border-radius: 20px; font-size: 0.9rem; margin-left: 15px; transition: all 0.3s; }
+.theme-switch:hover { background: rgba(255,255,255,0.1); }

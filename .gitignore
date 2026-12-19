@@ -1,0 +1,21 @@
+# Sensitive credentials and config files (DO NOT push to public GitHub)
+credentials.txt
+smtp_config.php
+razorpay_config.php
+sms_config.php
+
+# Runtime / debug log files & exported booking data
+otp_log.txt
+order_email_log.txt
+*.log
+uploads/*.csv
+
+# IDE / editor metadata
+nbproject/
+.vscode/
+.idea/
+
+# OS generated files
+Thumbs.db
+Desktop.ini
+.DS_Store
