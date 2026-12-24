@@ -1,0 +1,14 @@
+.git
+.gitignore
+nbproject
+private_backups
+credentials.txt
+otp_log.txt
+order_email_log.txt
+smtp_config.php
+razorpay_config.php
+sms_config.php
+*.pptx
+*.docx
+*.log
+*.csv
