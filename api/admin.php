@@ -298,7 +298,7 @@ switch ($action) {
              FROM gadgets g
              LEFT JOIN categories c ON g.category_id = c.id
              LEFT JOIN hardware_units h ON g.id = h.gadget_id
-             GROUP BY g.id
+             GROUP BY g.id, c.name
              ORDER BY g.id DESC"
         );
         $gadgets = [];

@@ -98,6 +98,8 @@ function getDbConnection(): mysqli {
     }
 
     mysqli_set_charset($conn, 'utf8mb4');
+    // Disable ONLY_FULL_GROUP_BY so standard MariaDB queries also run cleanly on TiDB / MySQL 8+
+    @mysqli_query($conn, "SET SESSION sql_mode = (SELECT REPLACE(@@sql_mode, 'ONLY_FULL_GROUP_BY', ''))");
     ensureApiSchema($conn);
     return $conn;
 }

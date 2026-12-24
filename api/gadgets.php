@@ -104,7 +104,7 @@ switch ($action) {
              FROM gadgets g
              LEFT JOIN categories c ON g.category_id = c.id
              LEFT JOIN hardware_units h ON g.id = h.gadget_id
-             GROUP BY g.id
+             GROUP BY g.id, c.name
              ORDER BY available_count DESC, g.id DESC
              LIMIT 10"
         );
@@ -173,7 +173,7 @@ switch ($action) {
             $params[] = $categoryId;
             $types .= 'i';
         }
-        $sql .= ' GROUP BY g.id ORDER BY g.id ASC';
+        $sql .= ' GROUP BY g.id, c.name ORDER BY g.id ASC';
 
         $stmt = mysqli_prepare($conn, $sql);
         if ($types !== '') {
@@ -212,7 +212,7 @@ switch ($action) {
                 LEFT JOIN categories c ON g.category_id = c.id
                 LEFT JOIN hardware_units h ON g.id = h.gadget_id
                 WHERE g.id = ?
-                GROUP BY g.id
+                GROUP BY g.id, c.name
                 LIMIT 1";
         $stmt = mysqli_prepare($conn, $sql);
         mysqli_stmt_bind_param($stmt, 'i', $id);
@@ -237,7 +237,7 @@ switch ($action) {
              LEFT JOIN categories c ON g.category_id = c.id
              LEFT JOIN hardware_units h ON g.id = h.gadget_id
              WHERE g.category_id = ? AND g.id != ?
-             GROUP BY g.id
+             GROUP BY g.id, c.name
              LIMIT 4"
         );
         mysqli_stmt_bind_param($relStmt, 'ii', $catId, $id);
