@@ -309,6 +309,21 @@ switch ($action) {
 
         $mailResult = trySendOrderEmail($bookingDbId, $conn);
 
+        // Push notifications: confirm to customer & alert admins
+        sendExpoPushToUsers(
+            $conn,
+            [$uid],
+            "Booking Confirmed: $bookingCode",
+            "Total ₹" . number_format($computedTotal, 0) . " • Delivery: $firstDelivery",
+            ['screen' => 'Bookings', 'booking_id' => $bookingDbId]
+        );
+        sendExpoPushToAdmins(
+            $conn,
+            "New Rental Order: $bookingCode",
+            "{$user['name']} booked for ₹" . number_format($computedTotal, 0) . " ($city)",
+            ['screen' => 'AdminOrders', 'booking_id' => $bookingDbId]
+        );
+
         jsonResponse([
             'success' => true,
             'message' => 'Booking placed successfully!',
@@ -370,6 +385,12 @@ switch ($action) {
         }
 
         trySendOrderEmail($bookingDbId, $conn, 'Cancelled');
+        sendExpoPushToAdmins(
+            $conn,
+            'Order Cancelled',
+            "{$user['name']} cancelled booking #$bookingDbId.",
+            ['screen' => 'AdminOrders', 'booking_id' => $bookingDbId]
+        );
         jsonResponse(['success' => true, 'message' => 'Booking cancelled and hardware units released.']);
         break;
 

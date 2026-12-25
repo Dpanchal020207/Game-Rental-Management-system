@@ -106,7 +106,7 @@ function getDbConnection(): mysqli {
 
 function ensureApiSchema(mysqli $conn): void {
     // Run DDL/SHOW checks only once per container lifecycle instead of every request
-    $markerFile = sys_get_temp_dir() . '/onyxplay_api_schema_v1.ok';
+    $markerFile = sys_get_temp_dir() . '/onyxplay_api_schema_v2.ok';
     if (file_exists($markerFile)) {
         return;
     }
@@ -124,6 +124,19 @@ function ensureApiSchema(mysqli $conn): void {
         UNIQUE KEY `uq_token_hash` (`token_hash`),
         KEY `idx_user_id` (`user_id`),
         CONSTRAINT `fk_api_tokens_user` FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON DELETE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+
+    // Push notification device tokens (Expo Push Service)
+    @mysqli_query($conn, "CREATE TABLE IF NOT EXISTS `push_tokens` (
+        `id` int(11) NOT NULL AUTO_INCREMENT,
+        `user_id` int(11) NOT NULL,
+        `expo_push_token` varchar(191) NOT NULL,
+        `platform` varchar(20) DEFAULT 'android',
+        `updated_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        PRIMARY KEY (`id`),
+        UNIQUE KEY `uq_expo_push_token` (`expo_push_token`),
+        KEY `idx_push_user_id` (`user_id`),
+        CONSTRAINT `fk_push_tokens_user` FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON DELETE CASCADE
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
 
     // Ensure optional columns used by the existing web app exist
@@ -318,4 +331,71 @@ function getCategoryMetaMap(): array {
         'Controllers' => ['icon' => 'game-controller', 'label' => 'Controllers'],
         'Racing Wheels' => ['icon' => 'speedometer-outline', 'label' => 'Racing Wheels'],
     ];
+}
+
+function sendExpoPushToUsers(mysqli $conn, array $userIds, string $title, string $body, array $data = []): array {
+    $ids = array_values(array_unique(array_filter(array_map('intval', $userIds), fn($v) => $v > 0)));
+    if (empty($ids)) {
+        return ['sent' => 0, 'ok' => true];
+    }
+    $inList = implode(',', $ids);
+    $res = @mysqli_query($conn, "SELECT DISTINCT expo_push_token FROM push_tokens WHERE user_id IN ($inList)");
+    $tokens = [];
+    if ($res) {
+        while ($row = mysqli_fetch_assoc($res)) {
+            $t = trim((string)($row['expo_push_token'] ?? ''));
+            if ($t !== '' && str_starts_with($t, 'ExponentPushToken[')) {
+                $tokens[] = $t;
+            }
+        }
+    }
+    if (empty($tokens)) {
+        return ['sent' => 0, 'ok' => true];
+    }
+
+    $messages = [];
+    foreach ($tokens as $tok) {
+        $messages[] = [
+            'to' => $tok,
+            'sound' => 'default',
+            'title' => $title,
+            'body' => $body,
+            'data' => $data,
+            'channelId' => 'onyxplay-orders',
+        ];
+    }
+
+    $payload = json_encode($messages);
+    $ok = false;
+    if (function_exists('curl_init')) {
+        $ch = curl_init('https://exp.host/--/api/v2/push/send');
+        curl_setopt_array($ch, [
+            CURLOPT_POST => true,
+            CURLOPT_POSTFIELDS => $payload,
+            CURLOPT_HTTPHEADER => [
+                'Content-Type: application/json',
+                'Accept: application/json',
+                'Accept-Encoding: gzip, deflate',
+            ],
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_TIMEOUT => 8,
+            CURLOPT_CONNECTTIMEOUT => 5,
+        ]);
+        $resp = curl_exec($ch);
+        $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+        $ok = ($resp !== false && $code >= 200 && $code < 300);
+    }
+    return ['sent' => count($messages), 'ok' => $ok];
+}
+
+function sendExpoPushToAdmins(mysqli $conn, string $title, string $body, array $data = []): array {
+    $res = @mysqli_query($conn, "SELECT id FROM users WHERE role = 'admin' AND is_deleted = 0");
+    $adminIds = [];
+    if ($res) {
+        while ($r = mysqli_fetch_assoc($res)) {
+            $adminIds[] = (int)$r['id'];
+        }
+    }
+    return sendExpoPushToUsers($conn, $adminIds, $title, $body, $data);
 }

@@ -281,6 +281,19 @@ switch ($action) {
         }
 
         $emailSent = adminTrySendStatusEmail($bookingDbId, $newStatus, $conn);
+
+        // Notify the customer via Expo Push Notification
+        $bOwnerRes = @mysqli_query($conn, "SELECT user_id, booking_id FROM bookings WHERE id = $bookingDbId LIMIT 1");
+        if ($bOwnerRes && ($bOwner = mysqli_fetch_assoc($bOwnerRes))) {
+            sendExpoPushToUsers(
+                $conn,
+                [(int)$bOwner['user_id']],
+                "Order {$bOwner['booking_id']}: $newStatus",
+                "Your ONYXPLAY rental status is now $newStatus.",
+                ['screen' => 'Bookings', 'booking_id' => $bookingDbId]
+            );
+        }
+
         jsonResponse([
             'success' => true,
             'message' => "Order status updated to $newStatus.",
