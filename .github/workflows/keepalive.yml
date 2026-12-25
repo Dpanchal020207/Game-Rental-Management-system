@@ -1,0 +1,16 @@
+name: Keep ONYXPLAY API Warm
+
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping Render API health endpoint
+        run: |
+          STATUS=$(curl -s -o /dev/null -w "%{http_code}" --max-time 60 https://onyxplay-api.onrender.com/api/index.php)
+          echo "Ping status: $STATUS"
+          test "$STATUS" -eq 200
