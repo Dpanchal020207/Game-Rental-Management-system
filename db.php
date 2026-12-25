@@ -1,18 +1,36 @@
 <?php
-session_start();
+if (session_status() === PHP_SESSION_NONE) {
+    session_start();
+}
 date_default_timezone_set('Asia/Kolkata');
 
-$host = 'localhost';
-$dbname = 'gamerental';
-$username = 'root';
-$password = '';
-$port = 3307;
+$host = getenv('DB_HOST') ?: 'localhost';
+$dbname = getenv('DB_NAME') ?: 'gamerental';
+$username = getenv('DB_USER') ?: 'root';
+$password = getenv('DB_PASS') !== false ? (string)getenv('DB_PASS') : '';
+$port = getenv('DB_PORT') ? (int)getenv('DB_PORT') : 3307;
+$useSsl = filter_var(getenv('DB_SSL') ?: 'false', FILTER_VALIDATE_BOOLEAN);
 
-$conn = mysqli_connect($host, $username, $password, $dbname, $port);
+if ($useSsl) {
+    $conn = mysqli_init();
+    if ($conn) {
+        mysqli_ssl_set($conn, null, null, null, null, null);
+        $ok = @mysqli_real_connect($conn, $host, $username, $password, $dbname, $port, null, MYSQLI_CLIENT_SSL);
+        if (!$ok) {
+            $conn = false;
+        }
+    }
+} else {
+    $conn = @mysqli_connect($host, $username, $password, $dbname, $port);
+}
 
 if (!$conn) {
     die("Database connection failed: " . mysqli_connect_error() . ". Please ensure you have created a database named '$dbname' and imported schema.sql");
 }
+
+mysqli_set_charset($conn, 'utf8mb4');
+// Match MariaDB/XAMPP compatibility on TiDB Cloud / MySQL 8+
+@mysqli_query($conn, "SET SESSION sql_mode = (SELECT REPLACE(@@sql_mode, 'ONLY_FULL_GROUP_BY', ''))");
 
 // Ensure soft-delete columns exist on users table (runs once per session)
 if (empty($_SESSION['_users_soft_delete_ready'])) {

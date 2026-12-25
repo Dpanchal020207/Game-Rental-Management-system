@@ -1,6 +1,22 @@
 <?php
 require 'db.php';
-require_once 'razorpay_config.php';
+if (file_exists(__DIR__ . '/razorpay_config.php')) {
+    require_once __DIR__ . '/razorpay_config.php';
+} else {
+    if (!defined('RAZORPAY_KEY_ID')) define('RAZORPAY_KEY_ID', getenv('RAZORPAY_KEY_ID') ?: 'rzp_test_sandbox');
+    if (!defined('RAZORPAY_KEY_SECRET')) define('RAZORPAY_KEY_SECRET', getenv('RAZORPAY_KEY_SECRET') ?: '');
+    if (!function_exists('isRazorpayLiveKeyConfigured')) {
+        function isRazorpayLiveKeyConfigured() {
+            $k = RAZORPAY_KEY_ID;
+            return $k !== '' && strpos($k, 'sandbox') === false && strpos($k, 'YOUR_') === false && strpos($k, 'Your') === false;
+        }
+    }
+    if (!function_exists('createRazorpayOrder')) {
+        function createRazorpayOrder($amount_in_rupees, $receipt_id) {
+            return ['success' => false];
+        }
+    }
+}
 
 if (!isLoggedIn() || isAdmin()) redirect('index.php');
 

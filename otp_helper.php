@@ -1,8 +1,12 @@
 <?php
 // Centralized OTP Helper Functions
 require_once __DIR__ . '/db.php';
-require_once __DIR__ . '/smtp_config.php';
-require_once __DIR__ . '/sms_config.php';
+if (file_exists(__DIR__ . '/smtp_config.php')) {
+    require_once __DIR__ . '/smtp_config.php';
+}
+if (file_exists(__DIR__ . '/sms_config.php')) {
+    require_once __DIR__ . '/sms_config.php';
+}
 
 // Permanent 2-Factor Authentication Setting:
 // When true, all customer logins permanently require email OTP verification.
@@ -66,57 +70,73 @@ function sendUserOTP($user_id, $conn, $ignore_cooldown = false) {
     $_SESSION['otp_expires_at'] = $expires_timestamp;
     $_SESSION['temp_user_id'] = $user_id;
     
-    // 1. Send via PHPMailer
+    // 1. Send via HTTPS Email Relay (Render Free Tier compatible!) or local PHPMailer SMTP
     $email_sent = false;
     $email_error = '';
-    try {
-        $mail = getMailer();
-        $mail->CharSet = 'UTF-8';
-        $mail->Encoding = 'base64';
-        $mail->addAddress($user['email'], $user['name']);
-        $mail->isHTML(true);
-        $mail->Subject = "Your ONYXPLAY Verification OTP: $otp_code";
-        
-        $plain_body = "Hello " . $user['name'] . ",\n\n"
-                    . "Your 6-digit verification OTP code for ONYXPLAY is: $otp_code\n\n"
-                    . "Expiration Notice: This OTP is strictly valid for 5 minutes (expires at " . date('h:i:s A', $expires_timestamp) . ").\n\n"
-                    . "If you did not request this OTP or didn't attempt to register/login, you can safely ignore this email.\n\n"
-                    . "ONYXPLAY • Next-Gen Gaming Gear & Console Rentals";
-        
-        $mail->AltBody = $plain_body;
-        $mail->Body = "
-            <div style='font-family: Arial, sans-serif; max-width: 520px; margin: 0 auto; background: #0b0e17; border: 1px solid #1e293b; border-radius: 14px; overflow: hidden; color: #f1f5f9; box-shadow: 0 12px 35px rgba(0,0,0,0.6);'>
-                <!-- Top Dual-Tone Highlight Bar -->
-                <div style='height: 4px; background: linear-gradient(90deg, #00f0ff 0%, #b026ff 100%);'></div>
-
-                <div style='padding: 28px 24px;'>
-                    <div style='text-align: center; margin-bottom: 20px;'>
-                        <div style='font-size: 26px; font-weight: 800; letter-spacing: 2px; line-height: 1.1;'>
-                            <span style='color: #cbd5e1;'>ONYX</span><span style='color: #00f0ff;'>PLAY</span>
-                        </div>
-                        <div style='color: #a855f7; font-size: 13px; font-weight: 700; letter-spacing: 1px; text-transform: uppercase; margin-top: 4px;'>Next-Gen Game Rentals</div>
-                    </div>
-
-                    <h2 style='color: #00d2ff; margin-top: 0; font-size: 20px; text-align: center;'>Account Verification</h2>
-                    <p style='color: #cbd5e1; font-size: 14px;'>Hello <strong style='color: #f1f5f9;'>" . htmlspecialchars($user['name']) . "</strong>,</p>
-                    <p style='color: #94a3b8; font-size: 14px;'>Your 6-digit One-Time Password (OTP) for ONYXPLAY account verification is:</p>
-                    
-                    <div style='background: #121726; border: 2px dashed #00d2ff; border-radius: 12px; padding: 18px; text-align: center; margin: 20px 0;'>
-                        <span style='font-size: 36px; font-weight: 800; letter-spacing: 8px; color: #00f0ff; font-family: monospace;'>$otp_code</span>
-                    </div>
-
-                    <div style='background: rgba(239, 68, 68, 0.12); border: 1px solid rgba(239, 68, 68, 0.35); border-radius: 8px; padding: 12px; margin-bottom: 20px; color: #fca5a5; font-size: 13px;'>
-                        <strong>⏱️ Expiration Notice:</strong> This OTP is strictly valid for <strong>5 minutes</strong> (expires at " . date('h:i:s A', $expires_timestamp) . ").
-                    </div>
-                    <p style='color: #64748b; font-size: 13px;'>If you did not request this OTP or didn't attempt to register/login, you can safely ignore this email.</p>
-                    <hr style='border: none; border-top: 1px solid #1e293b; margin: 20px 0;'>
-                    <p style='color: #64748b; font-size: 12px; text-align: center; margin: 0;'>ONYXPLAY &bull; Premium Consoles, VR & Gaming Gear Rentals</p>
+    $webhook_url = trim((string)(getenv('EMAIL_WEBHOOK_URL') ?: ''));
+    $subject_line = "Your ONYXPLAY Verification OTP: $otp_code";
+    $plain_body = "Hello " . $user['name'] . ",\n\n"
+                . "Your 6-digit verification OTP code for ONYXPLAY is: $otp_code\n\n"
+                . "Expiration Notice: This OTP is strictly valid for 5 minutes (expires at " . date('h:i:s A', $expires_timestamp) . ").\n\n"
+                . "If you did not request this OTP or didn't attempt to register/login, you can safely ignore this email.\n\n"
+                . "ONYXPLAY • Next-Gen Gaming Gear & Console Rentals";
+    $html_body = "
+        <div style='font-family: Arial, sans-serif; max-width: 520px; margin: 0 auto; background: #0b0e17; border: 1px solid #1e293b; border-radius: 14px; overflow: hidden; color: #f1f5f9;'>
+            <div style='height: 4px; background: linear-gradient(90deg, #00f0ff 0%, #b026ff 100%);'></div>
+            <div style='padding: 28px 24px;'>
+                <div style='text-align: center; margin-bottom: 20px;'>
+                    <div style='font-size: 26px; font-weight: 800; letter-spacing: 2px;'><span style='color: #cbd5e1;'>ONYX</span><span style='color: #00f0ff;'>PLAY</span></div>
+                    <div style='color: #a855f7; font-size: 13px; font-weight: 700; letter-spacing: 1px; text-transform: uppercase; margin-top: 4px;'>Next-Gen Game Rentals</div>
                 </div>
+                <h2 style='color: #00d2ff; margin-top: 0; font-size: 20px; text-align: center;'>Account Verification</h2>
+                <p style='color: #cbd5e1; font-size: 14px;'>Hello <strong style='color: #f1f5f9;'>" . htmlspecialchars($user['name']) . "</strong>,</p>
+                <p style='color: #94a3b8; font-size: 14px;'>Your 6-digit One-Time Password (OTP) for ONYXPLAY account verification is:</p>
+                <div style='background: #121726; border: 2px dashed #00d2ff; border-radius: 12px; padding: 18px; text-align: center; margin: 20px 0;'>
+                    <span style='font-size: 36px; font-weight: 800; letter-spacing: 8px; color: #00f0ff; font-family: monospace;'>$otp_code</span>
+                </div>
+                <p style='color: #fca5a5; font-size: 13px;'><strong>⏱️ Expiration Notice:</strong> Valid for <strong>5 minutes</strong> (expires at " . date('h:i:s A', $expires_timestamp) . ").</p>
             </div>
-        ";
-        $email_sent = $mail->send();
-    } catch (Exception $e) {
-        $email_error = $e->getMessage();
+        </div>";
+
+    if ($webhook_url !== '' && function_exists('curl_init')) {
+        $ch = curl_init($webhook_url);
+        curl_setopt_array($ch, [
+            CURLOPT_POST => true,
+            CURLOPT_POSTFIELDS => json_encode([
+                'secret' => trim((string)(getenv('EMAIL_WEBHOOK_SECRET') ?: '')),
+                'to' => $user['email'],
+                'name' => $user['name'],
+                'subject' => $subject_line,
+                'html' => $html_body,
+                'text' => $plain_body,
+            ]),
+            CURLOPT_HTTPHEADER => ['Content-Type: application/json'],
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_FOLLOWLOCATION => true,
+            CURLOPT_TIMEOUT => 15,
+        ]);
+        $resp = curl_exec($ch);
+        $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $err = curl_error($ch);
+        curl_close($ch);
+        $email_sent = ($err === '' && $code >= 200 && $code < 300);
+        if (!$email_sent) $email_error = $err ?: "HTTP $code";
+    } elseif (function_exists('getMailer')) {
+        try {
+            $mail = getMailer();
+            $mail->CharSet = 'UTF-8';
+            $mail->Encoding = 'base64';
+            $mail->addAddress($user['email'], $user['name']);
+            $mail->isHTML(true);
+            $mail->Subject = $subject_line;
+            $mail->AltBody = $plain_body;
+            $mail->Body = $html_body;
+            $email_sent = $mail->send();
+        } catch (Throwable $e) {
+            $email_error = $e->getMessage();
+        }
+    } else {
+        $email_error = 'No email provider configured';
     }
     
     // 2. Send via SMS (Fast2SMS)

@@ -1,7 +1,9 @@
 <?php
 // Centralized Order & Status Email Helper for ONYXPLAY
 require_once __DIR__ . '/db.php';
-require_once __DIR__ . '/smtp_config.php';
+if (file_exists(__DIR__ . '/smtp_config.php')) {
+    require_once __DIR__ . '/smtp_config.php';
+}
 
 /**
  * Send full Order Confirmation Email ONLY to the customer/user upon booking placement
