@@ -7,7 +7,95 @@ $conn = getDbConnection();
 $body = getJsonBody();
 $action = (string)($_GET['action'] ?? $body['action'] ?? '');
 
-// Send OTP via SMTP (if configured) and log fallback without relying on PHP session state
+function sendHttpsJsonPost(string $url, array $payload, array $headers = []): array {
+    $json = json_encode($payload);
+    $allHeaders = array_merge(['Content-Type: application/json', 'Accept: application/json'], $headers);
+    if (function_exists('curl_init')) {
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [
+            CURLOPT_POST => true,
+            CURLOPT_POSTFIELDS => $json,
+            CURLOPT_HTTPHEADER => $allHeaders,
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_FOLLOWLOCATION => true,
+            CURLOPT_TIMEOUT => 15,
+            CURLOPT_CONNECTTIMEOUT => 8,
+        ]);
+        $body = curl_exec($ch);
+        $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $err = curl_error($ch);
+        curl_close($ch);
+        return ['ok' => ($err === '' && $code >= 200 && $code < 300), 'code' => $code, 'body' => (string)$body, 'error' => $err];
+    }
+    $ctx = stream_context_create([
+        'http' => [
+            'method' => 'POST',
+            'header' => implode("\r\n", $allHeaders) . "\r\n",
+            'content' => $json,
+            'timeout' => 15,
+            'ignore_errors' => true,
+        ],
+    ]);
+    $body = @file_get_contents($url, false, $ctx);
+    return ['ok' => ($body !== false), 'code' => $body !== false ? 200 : 0, 'body' => (string)$body, 'error' => ''];
+}
+
+function sendTransactionalEmailHttps(string $toEmail, string $toName, string $subject, string $htmlBody, string $plainBody): array {
+    // 1. Google Apps Script HTTPS Relay (Free, no custom domain, works on Render Free port 443!)
+    $webhookUrl = trim((string)(getenv('EMAIL_WEBHOOK_URL') ?: ''));
+    if ($webhookUrl !== '') {
+        $secret = trim((string)(getenv('EMAIL_WEBHOOK_SECRET') ?: ''));
+        $res = sendHttpsJsonPost($webhookUrl, [
+            'secret' => $secret,
+            'to' => $toEmail,
+            'name' => $toName,
+            'subject' => $subject,
+            'html' => $htmlBody,
+            'text' => $plainBody,
+        ]);
+        if ($res['ok']) {
+            $parsed = json_decode($res['body'], true);
+            if (!is_array($parsed) || ($parsed['success'] ?? true) === true) {
+                return ['sent' => true, 'provider' => 'webhook'];
+            }
+        }
+        return ['sent' => false, 'provider' => 'webhook', 'error' => $res['error'] ?: ('HTTP ' . $res['code'])];
+    }
+
+    // 2. Brevo HTTPS API (requires verified sender domain)
+    $brevoKey = trim((string)(getenv('BREVO_API_KEY') ?: ''));
+    if ($brevoKey !== '') {
+        $fromEmail = trim((string)(getenv('MAIL_FROM') ?: 'noreply@onyxplay.app'));
+        $fromName = trim((string)(getenv('MAIL_FROM_NAME') ?: 'ONYXPLAY'));
+        $res = sendHttpsJsonPost('https://api.brevo.com/v3/smtp/email', [
+            'sender' => ['name' => $fromName, 'email' => $fromEmail],
+            'to' => [['email' => $toEmail, 'name' => $toName]],
+            'subject' => $subject,
+            'htmlContent' => $htmlBody,
+            'textContent' => $plainBody,
+        ], ['api-key: ' . $brevoKey]);
+        return ['sent' => $res['ok'], 'provider' => 'brevo', 'error' => $res['ok'] ? '' : ($res['error'] ?: ('HTTP ' . $res['code']))];
+    }
+
+    // 3. Resend HTTPS API (requires verified sender domain)
+    $resendKey = trim((string)(getenv('RESEND_API_KEY') ?: ''));
+    if ($resendKey !== '') {
+        $fromEmail = trim((string)(getenv('MAIL_FROM') ?: 'onboarding@resend.dev'));
+        $fromName = trim((string)(getenv('MAIL_FROM_NAME') ?: 'ONYXPLAY'));
+        $res = sendHttpsJsonPost('https://api.resend.com/emails', [
+            'from' => "{$fromName} <{$fromEmail}>",
+            'to' => [$toEmail],
+            'subject' => $subject,
+            'html' => $htmlBody,
+            'text' => $plainBody,
+        ], ['Authorization: Bearer ' . $resendKey]);
+        return ['sent' => $res['ok'], 'provider' => 'resend', 'error' => $res['ok'] ? '' : ($res['error'] ?: ('HTTP ' . $res['code']))];
+    }
+
+    return ['sent' => false, 'provider' => 'none', 'error' => 'No HTTPS email provider configured'];
+}
+
+// Send OTP via HTTPS Email API (Render-safe!) or local SMTP fallback without PHP sessions
 function sendApiOtp(mysqli $conn, int $userId, bool $ignoreCooldown = false): array {
     $stmt = mysqli_prepare($conn, 'SELECT id, name, email, phone, otp_expires_at FROM users WHERE id = ? LIMIT 1');
     mysqli_stmt_bind_param($stmt, 'i', $userId);
@@ -44,56 +132,70 @@ function sendApiOtp(mysqli $conn, int $userId, bool $ignoreCooldown = false): ar
     mysqli_stmt_execute($up);
     mysqli_stmt_close($up);
 
-    $emailSent = false;
-    $smtpFile = dirname(__DIR__) . '/smtp_config.php';
-    if (file_exists($smtpFile)) {
-        try {
-            ob_start();
-            require_once $smtpFile;
-            if (function_exists('getMailer')) {
-                $mail = getMailer();
-                $mail->CharSet = 'UTF-8';
-                $mail->addAddress($user['email'], $user['name']);
-                $mail->isHTML(true);
-                $mail->Subject = "Your ONYXPLAY Verification OTP: $otpCode";
-                $mail->AltBody = "Hello {$user['name']},\n\nYour 6-digit ONYXPLAY verification OTP is: $otpCode\nValid for 5 minutes.\n";
-                $mail->Body = "<div style='font-family:Arial,sans-serif;max-width:500px;margin:0 auto;background:#0b0e17;color:#f1f5f9;padding:24px;border-radius:12px;border:1px solid #1e293b;'>"
-                    . "<h2 style='color:#00f0ff;margin-top:0;text-align:center;'>ONYXPLAY Verification</h2>"
-                    . "<p>Hello <strong>" . htmlspecialchars($user['name']) . "</strong>,</p>"
-                    . "<p>Your 6-digit One-Time Password (OTP) is:</p>"
-                    . "<div style='text-align:center;padding:16px;background:#141b2e;border:2px dashed #00d2ff;border-radius:10px;margin:16px 0;'>"
-                    . "<span style='font-size:32px;font-weight:800;letter-spacing:8px;color:#00f0ff;font-family:monospace;'>$otpCode</span>"
-                    . "</div>"
-                    . "<p style='color:#94a3b8;font-size:13px;'>This OTP expires in 5 minutes (at " . date('h:i:s A', $expiresTs) . ").</p>"
-                    . "</div>";
-                $emailSent = (bool)$mail->send();
+    $subject = "Your ONYXPLAY Verification OTP: $otpCode";
+    $plainBody = "Hello {$user['name']},\n\nYour 6-digit ONYXPLAY verification OTP is: $otpCode\nValid for 5 minutes.\n";
+    $htmlBody = "<div style='font-family:Arial,sans-serif;max-width:500px;margin:0 auto;background:#0b0e17;color:#f1f5f9;padding:24px;border-radius:12px;border:1px solid #1e293b;'>"
+        . "<h2 style='color:#00f0ff;margin-top:0;text-align:center;'>ONYXPLAY Verification</h2>"
+        . "<p>Hello <strong>" . htmlspecialchars($user['name']) . "</strong>,</p>"
+        . "<p>Your 6-digit One-Time Password (OTP) is:</p>"
+        . "<div style='text-align:center;padding:16px;background:#141b2e;border:2px dashed #00d2ff;border-radius:10px;margin:16px 0;'>"
+        . "<span style='font-size:32px;font-weight:800;letter-spacing:8px;color:#00f0ff;font-family:monospace;'>$otpCode</span>"
+        . "</div>"
+        . "<p style='color:#94a3b8;font-size:13px;'>This OTP expires in 5 minutes (at " . date('h:i:s A', $expiresTs) . ").</p>"
+        . "</div>";
+
+    // Try HTTPS Email API first (works on Render Free Tier!)
+    $httpsRes = sendTransactionalEmailHttps((string)$user['email'], (string)$user['name'], $subject, $htmlBody, $plainBody);
+    $emailSent = !empty($httpsRes['sent']);
+    $provider = $httpsRes['provider'];
+
+    // Fallback to local PHPMailer SMTP (XAMPP / paid hosts with open port 587)
+    if (!$emailSent && $provider === 'none') {
+        $smtpFile = dirname(__DIR__) . '/smtp_config.php';
+        if (file_exists($smtpFile)) {
+            try {
+                ob_start();
+                require_once $smtpFile;
+                if (function_exists('getMailer')) {
+                    $mail = getMailer();
+                    $mail->CharSet = 'UTF-8';
+                    $mail->addAddress($user['email'], $user['name']);
+                    $mail->isHTML(true);
+                    $mail->Subject = $subject;
+                    $mail->AltBody = $plainBody;
+                    $mail->Body = $htmlBody;
+                    $emailSent = (bool)$mail->send();
+                    $provider = 'smtp';
+                }
+                ob_end_clean();
+            } catch (Throwable $e) {
+                if (ob_get_level() > 0) ob_end_clean();
+                $emailSent = false;
             }
-            ob_end_clean();
-        } catch (Throwable $e) {
-            if (ob_get_level() > 0) ob_end_clean();
-            $emailSent = false;
         }
     }
 
     // Write local log matching existing otp_log.txt convention
     $logLine = sprintf(
-        "[%s] API OTP for %s (%s): %s | email_sent=%s\n",
+        "[%s] API OTP for %s (%s): %s | email_sent=%s | provider=%s\n",
         date('Y-m-d H:i:s'),
         $user['email'],
         $user['phone'],
         $otpCode,
-        $emailSent ? 'yes' : 'no'
+        $emailSent ? 'yes' : 'no',
+        $provider
     );
     @file_put_contents(dirname(__DIR__) . '/otp_log.txt', $logLine, FILE_APPEND);
 
     return [
         'success' => true,
         'email_sent' => $emailSent,
+        'provider' => $provider,
         'expires_in' => API_OTP_EXPIRATION_SECONDS,
         'resend_cooldown' => API_OTP_COOLDOWN_SECONDS,
         'message' => $emailSent
             ? 'OTP sent to your registered email address.'
-            : 'OTP generated. Check your email or local otp_log.txt in development.',
+            : 'OTP created, but email delivery is not configured on the server yet. Please ask admin to set EMAIL_WEBHOOK_URL on Render.',
     ];
 }
 
@@ -141,6 +243,7 @@ switch ($action) {
             jsonResponse([
                 'success' => true,
                 'requires_otp' => true,
+                'email_sent' => !empty($otpResult['email_sent']),
                 'user_id' => (int)$user['id'],
                 'email_masked' => maskEmail((string)$user['email']),
                 'expires_in' => $otpResult['expires_in'] ?? API_OTP_EXPIRATION_SECONDS,
@@ -225,6 +328,7 @@ switch ($action) {
         jsonResponse([
             'success' => true,
             'requires_otp' => true,
+            'email_sent' => !empty($otpResult['email_sent']),
             'user_id' => $userId,
             'email_masked' => maskEmail($email),
             'expires_in' => $otpResult['expires_in'] ?? API_OTP_EXPIRATION_SECONDS,

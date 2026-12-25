@@ -105,6 +105,12 @@ function getDbConnection(): mysqli {
 }
 
 function ensureApiSchema(mysqli $conn): void {
+    // Run DDL/SHOW checks only once per container lifecycle instead of every request
+    $markerFile = sys_get_temp_dir() . '/onyxplay_api_schema_v1.ok';
+    if (file_exists($markerFile)) {
+        return;
+    }
+
     // Token table for stateless Bearer authentication
     @mysqli_query($conn, "CREATE TABLE IF NOT EXISTS `api_tokens` (
         `id` int(11) NOT NULL AUTO_INCREMENT,
@@ -150,6 +156,8 @@ function ensureApiSchema(mysqli $conn): void {
         PRIMARY KEY (`id`),
         KEY `idx_original_user_id` (`original_user_id`)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+
+    @file_put_contents($markerFile, (string)time());
 }
 
 function getBaseUrl(): string {
@@ -249,8 +257,12 @@ function getAuthenticatedUser(mysqli $conn): ?array {
 
     $uid = (int)$user['id'];
     $tid = (int)$user['token_id'];
-    @mysqli_query($conn, "UPDATE api_tokens SET last_used_at = CURRENT_TIMESTAMP WHERE id = $tid");
-    @mysqli_query($conn, "UPDATE users SET last_activity = CURRENT_TIMESTAMP WHERE id = $uid");
+    // Throttle activity updates (write at most once per minute per user) for lower latency
+    $lastActTs = !empty($user['last_activity']) ? strtotime((string)$user['last_activity']) : 0;
+    if ((time() - $lastActTs) > 60) {
+        @mysqli_query($conn, "UPDATE api_tokens SET last_used_at = CURRENT_TIMESTAMP WHERE id = $tid");
+        @mysqli_query($conn, "UPDATE users SET last_activity = CURRENT_TIMESTAMP WHERE id = $uid");
+    }
 
     return [
         'id' => $uid,
