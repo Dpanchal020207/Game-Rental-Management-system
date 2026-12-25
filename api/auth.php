@@ -55,9 +55,11 @@ function sendTransactionalEmailHttps(string $toEmail, string $toName, string $su
         ]);
         if ($res['ok']) {
             $parsed = json_decode($res['body'], true);
-            if (!is_array($parsed) || ($parsed['success'] ?? true) === true) {
+            if (is_array($parsed) && ($parsed['success'] ?? false) === true) {
                 return ['sent' => true, 'provider' => 'webhook'];
             }
+            $wErr = is_array($parsed) ? (string)($parsed['error'] ?? 'Webhook returned success=false') : 'Invalid JSON response from email webhook';
+            return ['sent' => false, 'provider' => 'webhook', 'error' => $wErr];
         }
         return ['sent' => false, 'provider' => 'webhook', 'error' => $res['error'] ?: ('HTTP ' . $res['code'])];
     }
@@ -132,16 +134,14 @@ function sendApiOtp(mysqli $conn, int $userId, bool $ignoreCooldown = false): ar
     mysqli_stmt_execute($up);
     mysqli_stmt_close($up);
 
-    $subject = "Your ONYXPLAY Verification OTP: $otpCode";
-    $plainBody = "Hello {$user['name']},\n\nYour 6-digit ONYXPLAY verification OTP is: $otpCode\nValid for 5 minutes.\n";
-    $htmlBody = "<div style='font-family:Arial,sans-serif;max-width:500px;margin:0 auto;background:#0b0e17;color:#f1f5f9;padding:24px;border-radius:12px;border:1px solid #1e293b;'>"
-        . "<h2 style='color:#00f0ff;margin-top:0;text-align:center;'>ONYXPLAY Verification</h2>"
-        . "<p>Hello <strong>" . htmlspecialchars($user['name']) . "</strong>,</p>"
-        . "<p>Your 6-digit One-Time Password (OTP) is:</p>"
-        . "<div style='text-align:center;padding:16px;background:#141b2e;border:2px dashed #00d2ff;border-radius:10px;margin:16px 0;'>"
-        . "<span style='font-size:32px;font-weight:800;letter-spacing:8px;color:#00f0ff;font-family:monospace;'>$otpCode</span>"
-        . "</div>"
-        . "<p style='color:#94a3b8;font-size:13px;'>This OTP expires in 5 minutes (at " . date('h:i:s A', $expiresTs) . ").</p>"
+    $subject = "ONYXPLAY OTP Code: $otpCode";
+    $plainBody = "Hello {$user['name']},\n\nYour 6-digit ONYXPLAY verification code is: $otpCode\nThis code is valid for 5 minutes.\n\nIf you did not request this code, ignore this email.\n- ONYXPLAY Rentals";
+    $htmlBody = "<div style='font-family:Arial,sans-serif;max-width:480px;margin:0 auto;padding:24px;border:1px solid #e2e8f0;border-radius:10px;background:#ffffff;color:#0f172a;'>"
+        . "<h2 style='margin:0 0 12px;color:#0284c7;'>ONYXPLAY Verification Code</h2>"
+        . "<p style='font-size:14px;margin:0 0 16px;'>Hello <strong>" . htmlspecialchars($user['name']) . "</strong>,</p>"
+        . "<p style='font-size:14px;margin:0 0 12px;'>Use the code below to verify your ONYXPLAY account:</p>"
+        . "<div style='font-size:32px;font-weight:700;letter-spacing:6px;padding:14px;background:#f1f5f9;border-radius:8px;text-align:center;color:#0f172a;margin:16px 0;'>$otpCode</div>"
+        . "<p style='font-size:12px;color:#64748b;margin:0;'>Valid for 5 minutes (expires at " . date('h:i A', $expiresTs) . "). If you did not request this, you can safely ignore this email.</p>"
         . "</div>";
 
     // Try HTTPS Email API first (works on Render Free Tier!)
