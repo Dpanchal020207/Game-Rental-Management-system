@@ -5,6 +5,62 @@ if (file_exists(__DIR__ . '/smtp_config.php')) {
     require_once __DIR__ . '/smtp_config.php';
 }
 
+if (!function_exists('onyxSendEmailViaRelayOrSmtp')) {
+    function onyxSendEmailViaRelayOrSmtp($to_email, $to_name, $subject, $html_body, $alt_body) {
+        $webhook_url = trim((string)(getenv('EMAIL_WEBHOOK_URL') ?: ''));
+        if ($webhook_url !== '' && function_exists('curl_init')) {
+            $ch = curl_init($webhook_url);
+            curl_setopt_array($ch, [
+                CURLOPT_POST => true,
+                CURLOPT_POSTFIELDS => json_encode([
+                    'secret' => trim((string)(getenv('EMAIL_WEBHOOK_SECRET') ?: '')),
+                    'to' => $to_email,
+                    'name' => $to_name,
+                    'subject' => $subject,
+                    'html' => $html_body,
+                    'text' => $alt_body,
+                ]),
+                CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'Accept: application/json'],
+                CURLOPT_RETURNTRANSFER => true,
+                CURLOPT_FOLLOWLOCATION => true,
+                CURLOPT_TIMEOUT => 15,
+                CURLOPT_CONNECTTIMEOUT => 8,
+            ]);
+            $body = curl_exec($ch);
+            $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            $err = curl_error($ch);
+            curl_close($ch);
+            if ($err === '' && $code >= 200 && $code < 300) {
+                $parsed = json_decode((string)$body, true);
+                if (is_array($parsed) && ($parsed['success'] ?? false) === true) {
+                    return ['success' => true, 'error' => ''];
+                }
+                return ['success' => false, 'error' => is_array($parsed) ? (string)($parsed['error'] ?? 'Webhook returned success=false') : 'Invalid webhook response'];
+            }
+            return ['success' => false, 'error' => $err ?: "HTTP $code"];
+        }
+
+        if (function_exists('getMailer')) {
+            try {
+                $mail = getMailer();
+                $mail->CharSet = 'UTF-8';
+                $mail->Encoding = 'base64';
+                $mail->addAddress($to_email, $to_name);
+                $mail->isHTML(true);
+                $mail->Subject = $subject;
+                $mail->Body = $html_body;
+                $mail->AltBody = $alt_body;
+                $ok = (bool)$mail->send();
+                return ['success' => $ok, 'error' => $ok ? '' : 'SMTP send failed'];
+            } catch (Throwable $e) {
+                return ['success' => false, 'error' => $e->getMessage()];
+            }
+        }
+
+        return ['success' => false, 'error' => 'Email delivery is not configured on the server.'];
+    }
+}
+
 /**
  * Send full Order Confirmation Email ONLY to the customer/user upon booking placement
  * 
@@ -210,23 +266,16 @@ function sendOrderConfirmationEmail($booking_identifier, $conn) {
               . "Our delivery team will contact you at $user_phone prior to delivery.\n"
               . "ONYXPLAY Platform\n";
 
-    // Send email ONLY to the customer/user
-    try {
-        $mail = getMailer();
-        $mail->CharSet = 'UTF-8';
-        $mail->Encoding = 'base64';
+    // Send email ONLY to the customer/user (HTTPS relay on Render, SMTP fallback on XAMPP)
+    $send_res = onyxSendEmailViaRelayOrSmtp(
+        $user_email,
+        $user_name,
+        "Your ONYXPLAY Booking Confirmation - #" . $booking_code,
+        $html_body,
+        $alt_body
+    );
 
-        // Add ONLY the user/customer address
-        $mail->addAddress($user_email, $user_name);
-
-        $mail->isHTML(true);
-        $mail->Subject = "Your ONYXPLAY Booking Confirmation - #" . $booking_code;
-        $mail->Body = $html_body;
-        $mail->AltBody = $alt_body;
-
-        $sent = $mail->send();
-
-        // Audit log
+    if (!empty($send_res['success'])) {
         $log_entry = date('Y-m-d H:i:s') . " | SUCCESS | Order Confirmation sent ONLY to user: $user_email for Booking #$booking_code (Total: Rs. $total_amount)\n";
         @file_put_contents(__DIR__ . '/order_email_log.txt', $log_entry, FILE_APPEND);
 
@@ -235,17 +284,17 @@ function sendOrderConfirmationEmail($booking_identifier, $conn) {
             'message' => 'Order confirmation email sent successfully to customer.',
             'email' => $user_email
         ];
-    } catch (Exception $e) {
-        $error_msg = $e->getMessage();
-        $log_entry = date('Y-m-d H:i:s') . " | ERROR | Failed sending to user $user_email for Booking #$booking_code: $error_msg\n";
-        @file_put_contents(__DIR__ . '/order_email_log.txt', $log_entry, FILE_APPEND);
-
-        return [
-            'success' => false,
-            'message' => 'Failed to send confirmation email: ' . $error_msg,
-            'email' => $user_email
-        ];
     }
+
+    $error_msg = (string)($send_res['error'] ?? 'Unknown email error');
+    $log_entry = date('Y-m-d H:i:s') . " | ERROR | Failed sending to user $user_email for Booking #$booking_code: $error_msg\n";
+    @file_put_contents(__DIR__ . '/order_email_log.txt', $log_entry, FILE_APPEND);
+
+    return [
+        'success' => false,
+        'message' => 'Failed to send confirmation email: ' . $error_msg,
+        'email' => $user_email
+    ];
 }
 
 /**
@@ -314,20 +363,18 @@ function sendOrderStatusUpdateEmail($booking_id, $status, $conn) {
     </div>
     ";
 
-    try {
-        $mail = getMailer();
-        $mail->CharSet = 'UTF-8';
-        $mail->Encoding = 'base64';
-        $mail->addAddress($user_email, $user_name);
-        $mail->isHTML(true);
-        $mail->Subject = "Order Status Update: #" . $booking_code . " is now " . $status . " - ONYXPLAY";
-        $mail->Body = $html;
-        $mail->AltBody = "Hello $user_name,\n\nYour ONYXPLAY order #$booking_code is now: $status.\n\nTrack order in your account.\n";
-        $mail->send();
+    $send_res = onyxSendEmailViaRelayOrSmtp(
+        $user_email,
+        $user_name,
+        "Order Status Update: #" . $booking_code . " is now " . $status . " - ONYXPLAY",
+        $html,
+        "Hello $user_name,\n\nYour ONYXPLAY order #$booking_code is now: $status.\n\nTrack order in your account.\n"
+    );
 
+    if (!empty($send_res['success'])) {
         @file_put_contents(__DIR__ . '/order_email_log.txt', date('Y-m-d H:i:s') . " | STATUS | Sent status '$status' ONLY to user $user_email for #$booking_code\n", FILE_APPEND);
         return ['success' => true];
-    } catch (Exception $e) {
-        return ['success' => false, 'message' => $e->getMessage()];
     }
+
+    return ['success' => false, 'message' => (string)($send_res['error'] ?? 'Failed to send status email')];
 }
